@@ -41,11 +41,24 @@ def _compile_terms(terms: tuple[str, ...]) -> list[tuple[str, Pattern[str]]]:
     return compiled
 
 
-# Negation cues looked for shortly before a scam/fee/restriction phrase.
-_NEGATION_RE = re.compile(
-    r"\b(?:no|not|never|without|zero|free\s+of|don'?t|do\s+not|does\s+not|doesn'?t|"
+# Negation cues checked in the same clause before or after a phrase.
+_CLAUSE_BREAK_RE = re.compile(r"[.!?\n;]+")
+_NEGATION_PREFIX_RE = re.compile(
+    r"\b(?:no|not|never|without|zero|free\s+of|exempt\s+from|don'?t|do\s+not|does\s+not|doesn'?t|"
     r"will\s+not|won'?t|cannot|can'?t|avoid|beware\s+of|report\s+any)\b"
-    r"(?:\s+\w+){0,4}\s*$",
+    r"(?:\s+[\w'-]+){0,5}\s*$",
+    re.IGNORECASE,
+)
+_NEGATION_SUFFIX_RE = re.compile(
+    r"^\s*(?:"
+    r"(?:is|are|was|were|will\s+be|shall\s+be)?\s*(?:"
+    r"not\s+(?:required|needed|necessary|charged|applicable|expected|mandatory|requested)"
+    r"|never\s+(?:required|needed|necessary|charged|applicable|requested)"
+    r"|unnecessary|waived|not\s+applicable|n/a|exempt"
+    r")"
+    r"|(?:does|do)\s+not\s+apply"
+    r"|[:\-–—]\s*(?:none|no|zero|\$?\s*0(?:\.0+)?|ksh\s*0|free|waived|n/a|not\s+required|not\s+necessary)"
+    r")\b",
     re.IGNORECASE,
 )
 
@@ -168,37 +181,77 @@ _SCAM_AND_FEE_PATTERNS = _compile_terms((
     "guaranteed returns", "double your money", "investment required",
     "money mule", "receive and forward money", "reshipping",
     "package forwarding", "check cashing", "buy our course",
-    "whatsapp only", "telegram only", "interview on telegram",
     "pay a fee", "small fee required",
 ))
 
-# Risk flags (warning, not automatically blocked unless combined).
+# Risk flags (warning + manual review, not automatically established as fraud).
 _RISK_PATTERNS = _compile_terms((
     "unpaid training", "unpaid trial", "unpaid internship", "unpaid test project",
     "commission only", "commission-only", "100% commission",
     "must purchase", "crypto payment only", "paid in crypto only",
     "equity only", "revenue share only", "no base salary",
+    "whatsapp only", "telegram only", "interview on telegram",
+    "contact via whatsapp only", "contact via telegram only",
+    "apply via whatsapp only", "apply on telegram only",
 ))
+
+# Subset of risk patterns that represent unusual contact channels requiring manual review
+# rather than automatic fraud blocking.
+_CONTACT_CHANNEL_RISK_TERMS = frozenset({
+    "whatsapp only", "telegram only", "interview on telegram",
+    "contact via whatsapp only", "contact via telegram only",
+    "apply via whatsapp only", "apply on telegram only",
+})
 
 # Explicit zero-cost / no-fee wording (helpful note, NOT proof of legitimacy).
 _NO_FEE_PATTERNS = _compile_terms((
     "never charge", "no application fee", "no registration fee",
     "no upfront fee", "no fee to apply", "free to apply",
+    "no fee is necessary", "no fee necessary", "fee is not required",
+    "fee is not necessary", "application fee is not required",
+    "not required to pay",
 ))
 
-# Kenya / Africa explicit exclusions.
+# Kenya / Africa explicit exclusions (always take priority).
 _KENYA_EXCLUDED_PATTERNS = _compile_terms((
     "no kenya", "excluding kenya", "not open to kenya", "cannot hire in kenya",
-    "no africa", "excluding africa", "outside africa", "not accepting applicants from africa",
+    "kenya excluded", "kenya not eligible",
+    "no africa", "excluding africa", "not accepting applicants from africa",
 ))
 
-# Explicit Kenya / East Africa / Africa eligibility.
-_KENYA_EXPLICIT_PATTERNS = _compile_terms((
-    "kenya", "nairobi", "mombasa", "kisumu", "east africa", "eastern africa",
-    "sub-saharan africa", "ssa", "eat timezone", "gmt+3", "utc+3", "swahili", "kiswahili",
+# Actual Kenya / East Africa / Africa APPLICANT eligibility phrases (distinguished from incidental mentions).
+_KENYA_ELIGIBILITY_PATTERNS = _compile_terms((
+    "open to kenya", "open to applicants in kenya", "open to applicants from kenya",
+    "open to candidates in kenya", "open to candidates from kenya",
+    "accepting applicants from kenya", "accepting candidates from kenya",
+    "hiring in kenya", "based in kenya", "located in kenya",
+    "reside in kenya", "residents of kenya", "kenya residents",
+    "kenya citizens", "kenya only", "kenya welcome", "kenya eligible",
+    "including kenya", "kenya remote", "remote kenya", "remote - kenya",
+    "remote (kenya)", "eligible in kenya", "work from kenya",
+    "based in nairobi", "located in nairobi", "hiring in nairobi", "nairobi residents",
+    "nairobi remote", "remote - nairobi", "remote (nairobi)", "nairobi only",
+    "open to east africa", "hiring in east africa", "based in east africa",
+    "located in east africa", "including east africa", "east africa only",
+    "east africa welcome", "east africa remote", "remote - east africa",
+    "open to africa", "hiring in africa", "based in africa", "located in africa",
+    "applicants from africa", "candidates from africa", "candidates in africa",
+    "applicants in africa", "including africa", "africa welcome", "africa eligible",
+    "remote africa", "remote - africa", "remote (africa)", "africa remote",
+    "pan-african remote", "sub-saharan africa remote", "based in sub-saharan africa",
+    "hiring across africa", "hiring across east africa",
 ))
-_AFRICA_GENERAL_PATTERNS = _compile_terms((
-    "africa", "african countries", "pan-african",
+
+# Kenya / East Africa / Africa tokens meaningful specifically when in the `location` field.
+_KENYA_LOCATION_FIELD_PATTERNS = _compile_terms((
+    "kenya", "nairobi", "mombasa", "kisumu", "eldoret", "nakuru",
+    "east africa", "eastern africa", "sub-saharan africa", "africa",
+))
+
+# Incidental Kenya / Africa / timezone mentions (NOT proof of applicant eligibility on their own).
+_KENYA_INCIDENTAL_PATTERNS = _compile_terms((
+    "kenya", "nairobi", "mombasa", "kisumu", "east africa", "eastern africa",
+    "sub-saharan africa", "africa", "eat timezone", "gmt+3", "utc+3", "swahili", "kiswahili",
 ))
 
 # Country-restricted Africa phrases (NOT open to Kenya).
@@ -206,6 +259,18 @@ _OTHER_AFRICA_ONLY_PATTERNS = _compile_terms((
     "south africa only", "nigeria only", "egypt only", "morocco only",
     "ghana only", "must reside in south africa", "must be based in south africa",
     "must reside in nigeria", "must be based in nigeria", "south african citizens only",
+))
+
+# Language requirements (skill barrier, NOT a geographic residency restriction).
+_LANGUAGE_REQUIREMENT_PATTERNS = _compile_terms((
+    "fluent german required", "german fluency required", "must speak german",
+    "c1 german", "c2 german", "native german speaker", "fluent in german",
+    "german language required",
+))
+
+# Physical work-mode phrases (only exclude Kenya when a non-Kenya physical location is established).
+_WORK_MODE_PHYSICAL_PATTERNS = _compile_terms((
+    "hybrid", "on-site", "onsite", "in-office", "in office",
 ))
 
 # Global / worldwide eligibility phrases (checked for trailing qualifiers like "in the US").
@@ -223,24 +288,23 @@ _QUALIFIED_ANYWHERE_RE = re.compile(
     re.IGNORECASE,
 )
 
-# Restrictive non-Kenya region patterns.
+# Restrictive non-Kenya geographic/work-authorization patterns ONLY (no language or work-mode terms).
 _RESTRICTED_REGION_PATTERNS = _compile_terms((
     "us only", "u.s. only", "usa only", "united states only",
     "us citizens only", "u.s. citizens only", "us citizen required",
     "us residents only", "must reside in the us", "must reside in the united states",
     "must be located in the us", "must be located in the united states",
     "must be based in the us", "must be based in the united states",
-    "us-based only", "us based only", "authorized to work in the us",
-    "authorized to work in the united states", "eligible to work in the us",
-    "remote within the united states", "remote in the us only",
+    "us-based only", "us based only", "us-based candidates only", "us based candidates only",
+    "authorized to work in the us", "authorized to work in the united states",
+    "eligible to work in the us", "remote within the united states", "remote in the us only",
     "w2 only", "w-2 only", "1099 us only", "green card required",
     "uk only", "u.k. only", "uk residents only", "uk citizens only",
     "must reside in the uk", "must be based in the uk", "right to work in the uk",
     "eu only", "eu citizens only", "eu residents only", "europe only",
     "must reside in europe", "must be based in europe", "eu work permit",
     "european union only", "eea only", "dach only", "germany only",
-    "must reside in germany", "must be based in germany", "fluent german required",
-    "german fluency required", "must speak german", "c1 german", "c2 german",
+    "must reside in germany", "must be based in germany",
     "canada only", "canadian residents only", "must reside in canada",
     "australia only", "australian citizens only", "must reside in australia",
     "north america only", "latam only", "latin america only",
@@ -248,7 +312,6 @@ _RESTRICTED_REGION_PATTERNS = _compile_terms((
     "remote - us", "remote (us)", "us remote only", "uk remote only", "eu remote only",
     "france only", "spain only", "netherlands only", "poland only",
     "singapore only", "japan only", "brazil only", "mexico only",
-    "hybrid", "on-site", "onsite", "in-office", "in office",
 ))
 
 _EMEA_PATTERNS = _compile_terms(("emea", "emea only"))
@@ -277,9 +340,23 @@ _SALARY_AMOUNT_RE = re.compile(
 )
 
 
-def _is_negated(text: str, start: int) -> bool:
-    window = text[max(0, start - 48):start]
-    return bool(_NEGATION_RE.search(window))
+def _is_negated(text: str, start: int, end: int | None = None) -> bool:
+    """Return True if a match is negated earlier or later within the same clause."""
+    raw_prefix = text[max(0, start - 56):start]
+    # Stop at the last sentence/clause boundary so negation cannot leak from a previous sentence.
+    prefix_parts = _CLAUSE_BREAK_RE.split(raw_prefix)
+    prefix = prefix_parts[-1] if prefix_parts else raw_prefix
+    if _NEGATION_PREFIX_RE.search(prefix):
+        return True
+
+    if end is not None:
+        raw_suffix = text[end:min(len(text), end + 48)]
+        suffix_parts = _CLAUSE_BREAK_RE.split(raw_suffix)
+        suffix = suffix_parts[0] if suffix_parts else raw_suffix
+        if _NEGATION_SUFFIX_RE.search(suffix):
+            return True
+
+    return False
 
 
 def _find_matches(
@@ -293,7 +370,7 @@ def _find_matches(
     negated: list[str] = []
     for term, pattern in compiled:
         for match in pattern.finditer(text):
-            if check_negation and _is_negated(text, match.start()):
+            if check_negation and _is_negated(text, match.start(), match.end()):
                 if term not in negated:
                     negated.append(term)
                 continue
@@ -320,8 +397,15 @@ def _evaluate_location_eligibility(
     item: RawOpportunity,
     full_text: str,
 ) -> tuple[str, list[str]]:
-    """Classify whether applicants in Kenya are likely eligible."""
-    evidence: list[str] = []
+    """Classify whether applicants in Kenya are likely eligible.
+
+    Evaluation order ensures:
+    - Explicit Kenya/Africa exclusions always win.
+    - Explicit foreign restrictions cannot be overridden by incidental mentions of Kenya.
+    - Conflicting Kenya applicant eligibility and foreign restrictions yield UNCLEAR.
+    - Language requirements (e.g., German fluency) do not trigger geographic rejection.
+    - Hybrid/on-site/in-office wording only rejects when a non-Kenya physical location is established.
+    """
     loc_text = item.location.lower()
     title_loc_text = f"{item.title} {item.location}".lower()
 
@@ -330,75 +414,116 @@ def _evaluate_location_eligibility(
     if excluded:
         return ELIG_EXCLUDED_KENYA, [f"Excluded: {', '.join(excluded)}"]
 
-    # 2. Explicit Kenya / East Africa mention (negation-aware).
-    kenya_hits, _ = _find_matches(full_text, _KENYA_EXPLICIT_PATTERNS, check_negation=True)
-    if kenya_hits:
-        evidence.append(f"Kenya/East Africa signal: {', '.join(kenya_hits)}")
-        return ELIG_KENYA_EXPLICIT, evidence
+    # Gather all location signals before returning a verdict.
+    kenya_elig_hits, _ = _find_matches(full_text, _KENYA_ELIGIBILITY_PATTERNS, check_negation=True)
+    kenya_loc_hits, _ = _find_matches(loc_text, _KENYA_LOCATION_FIELD_PATTERNS, check_negation=True)
+    kenya_actual_hits = list(dict.fromkeys(kenya_elig_hits + kenya_loc_hits))
+    kenya_incidental_hits, _ = _find_matches(full_text, _KENYA_INCIDENTAL_PATTERNS)
 
-    # 3. Single-country African restrictions that exclude Kenya.
-    other_africa, _ = _find_matches(full_text, _OTHER_AFRICA_ONLY_PATTERNS)
-    if other_africa:
-        return ELIG_RESTRICTED_OTHER, [f"Other African country only: {', '.join(other_africa)}"]
-
-    # 4. General Africa signal (if not negated).
-    africa_hits, _ = _find_matches(full_text, _AFRICA_GENERAL_PATTERNS, check_negation=True)
-    if africa_hits:
-        evidence.append(f"Africa signal: {', '.join(africa_hits)}")
-        return ELIG_KENYA_EXPLICIT, evidence
-
-    # 5. Check explicit non-Kenya restrictions in title/location/body.
+    other_africa, _ = _find_matches(full_text, _OTHER_AFRICA_ONLY_PATTERNS, check_negation=True)
     restricted_hits, _ = _find_matches(full_text, _RESTRICTED_REGION_PATTERNS, check_negation=True)
-    # Treat qualified "anywhere in the US/EU/UK..." as a restriction too.
     qual_matches = [m.group(0).strip() for m in _QUALIFIED_ANYWHERE_RE.finditer(full_text)]
     if qual_matches:
         restricted_hits.extend(q for q in qual_matches if q not in restricted_hits)
+    loc_foreign_hits, _ = _find_matches(loc_text, _NON_KENYA_LOCATION_TOKENS)
+    physical_hits, _ = _find_matches(full_text, _WORK_MODE_PHYSICAL_PATTERNS, check_negation=True)
 
-    # Filter out "hybrid"/"on-site" false match if listing is explicitly worldwide remote? No — hybrid implies physical presence.
-    if restricted_hits:
-        # Special case: some jobs list "hybrid" only in company boilerplate, check if global/remote doesn't cancel hard region locks.
-        evidence.append(f"Restricted: {', '.join(restricted_hits[:4])}")
-        return ELIG_RESTRICTED_OTHER, evidence
-
-    # 6. Check global / worldwide phrases (excluding qualified "anywhere in the US" already caught).
+    # Global / worldwide phrases (excluding qualified "anywhere in the US" and "anywhere from X to Y").
     global_hits: list[str] = []
     for term, pattern in _GLOBAL_PATTERNS:
         for match in pattern.finditer(full_text):
             if term == "anywhere":
-                # Ignore "anywhere in the US" etc. (already handled) and "anywhere from X to Y".
                 trailing = full_text[match.end():match.end() + 24]
                 if re.match(r"\s+(?:from|between)\b", trailing, re.IGNORECASE):
                     continue
                 if _QUALIFIED_ANYWHERE_RE.match(full_text[match.start():match.end() + 36]):
                     continue
-            if _is_negated(full_text, match.start()):
+            if _is_negated(full_text, match.start(), match.end()):
                 continue
             global_hits.append(term)
             break
 
-    # 7. Check if location field explicitly names a non-Kenya country/city.
-    loc_foreign_hits, _ = _find_matches(loc_text, _NON_KENYA_LOCATION_TOKENS)
-    if loc_foreign_hits and not global_hits:
-        evidence.append(f"Location lists: {', '.join(loc_foreign_hits[:3])}")
-        return ELIG_RESTRICTED_OTHER, evidence
+    # 2. Conflict between explicit Kenya applicant eligibility and foreign restrictions/locations.
+    foreign_conflicts = list(dict.fromkeys(other_africa + restricted_hits + loc_foreign_hits))
+    if kenya_actual_hits and foreign_conflicts:
+        return (
+            ELIG_UNCLEAR,
+            [
+                f"Conflicting eligibility statements: Kenya ({', '.join(kenya_actual_hits[:3])}) "
+                f"vs foreign restriction/location ({', '.join(foreign_conflicts[:3])}) — verify before applying",
+            ],
+        )
 
-    # 8. If remote_flag is explicitly False (e.g., Arbeitnow non-remote listing).
-    if item.remote_flag is False and not global_hits:
-        loc_note = item.location or "unspecified non-remote location"
-        return ELIG_RESTRICTED_OTHER, [f"Marked non-remote ({loc_note})"]
+    # 3. Single-country African restrictions or explicit non-Kenya geographic restrictions.
+    if other_africa:
+        note = f"Other African country only: {', '.join(other_africa)}"
+        if kenya_incidental_hits:
+            note += f" (incidental mention ignored: {', '.join(kenya_incidental_hits[:2])})"
+        return ELIG_RESTRICTED_OTHER, [note]
 
-    if global_hits:
-        # If location also names a foreign country/city, downgrade to UNCLEAR for manual check.
-        if loc_foreign_hits:
+    if restricted_hits:
+        note = f"Restricted: {', '.join(restricted_hits[:4])}"
+        if kenya_incidental_hits:
+            note += f" (incidental mention ignored: {', '.join(kenya_incidental_hits[:2])})"
+        return ELIG_RESTRICTED_OTHER, [note]
+
+    # 4. Non-Kenya country/city in `location` field (when no actual Kenya eligibility exists).
+    if loc_foreign_hits:
+        if global_hits:
             return (
                 ELIG_UNCLEAR,
                 [
                     f"Conflicting location ({item.location}) vs global wording ({', '.join(global_hits[:2])})",
                 ],
             )
-        evidence.append(f"Global signal: {', '.join(global_hits[:3])}")
-        return ELIG_GLOBAL_LIKELY, evidence
+        note = f"Location lists: {', '.join(loc_foreign_hits[:3])}"
+        if kenya_incidental_hits:
+            note += f" (incidental mention ignored: {', '.join(kenya_incidental_hits[:2])})"
+        return ELIG_RESTRICTED_OTHER, [note]
 
+    # 5. Actual Kenya / East Africa / Africa applicant eligibility (no foreign restrictions).
+    if kenya_actual_hits:
+        evidence = [f"Kenya/Africa applicant eligibility: {', '.join(kenya_actual_hits[:4])}"]
+        if physical_hits:
+            evidence.append(
+                f"Physical presence mentioned ({', '.join(physical_hits[:2])}) — confirm Kenya location details"
+            )
+        return ELIG_KENYA_EXPLICIT, evidence
+
+    # 6. Physical work-mode or non-remote flag without a confirmed non-Kenya or Kenya location.
+    if physical_hits:
+        return (
+            ELIG_UNCLEAR,
+            [
+                f"Physical presence mentioned ({', '.join(physical_hits[:2])}), "
+                "but required location is not confirmed to exclude Kenya — verify before applying",
+            ],
+        )
+
+    if item.remote_flag is False and not global_hits:
+        loc_note = item.location or "unspecified location"
+        return (
+            ELIG_UNCLEAR,
+            [
+                f"Marked non-remote ({loc_note}), but location is not confirmed to exclude Kenya — verify before applying",
+            ],
+        )
+
+    # 7. Global / worldwide eligibility (only reached when no restriction/conflict/physical ambiguity).
+    if global_hits:
+        return ELIG_GLOBAL_LIKELY, [f"Global signal: {', '.join(global_hits[:3])}"]
+
+    # 8. Incidental Kenya/Africa/timezone mention alone does not establish applicant eligibility.
+    if kenya_incidental_hits:
+        return (
+            ELIG_UNCLEAR,
+            [
+                f"Incidental Kenya/Africa mention ({', '.join(kenya_incidental_hits[:3])}) — "
+                "applicant location eligibility is not confirmed; verify before applying",
+            ],
+        )
+
+    # 9. EMEA ambiguity.
     emea_hits, _ = _find_matches(title_loc_text + " " + full_text, _EMEA_PATTERNS)
     if emea_hits:
         return ELIG_UNCLEAR, ["EMEA mentioned — confirm whether Kenya (EAT/GMT+3) is included"]
@@ -518,6 +643,11 @@ def evaluate_opportunity(
             base_score -= penalty
             barrier_signals.append(f"{group_name} ({hits[0]})")
 
+    language_hits, _ = _find_matches(full_text, _LANGUAGE_REQUIREMENT_PATTERNS, check_negation=True)
+    if language_hits:
+        base_score -= 8
+        barrier_signals.append(f"language_requirement ({language_hits[0]})")
+
     # Location eligibility impact.
     if eligibility == ELIG_KENYA_EXPLICIT:
         base_score += 20
@@ -536,6 +666,10 @@ def evaluate_opportunity(
     elif payment_status == PAY_UNPAID_OR_COMMISSION:
         base_score -= 18
 
+    contact_channel_risks = [h for h in risk_hits if h in _CONTACT_CHANNEL_RISK_TERMS]
+    if contact_channel_risks:
+        base_score -= 12
+
     # Legitimacy / completeness notes (never claim legitimacy automatically).
     legitimacy_notes: list[str] = [
         "Verify employer website, domain age, and payout terms independently before applying.",
@@ -548,6 +682,11 @@ def evaluate_opportunity(
         legitimacy_notes.append("Very short description — limited information to verify.")
     if scam_hits:
         legitimacy_notes.append(f"BLOCKED warning flags: {', '.join(scam_hits)}")
+    if contact_channel_risks:
+        legitimacy_notes.append(
+            f"Unusual contact channel ({', '.join(contact_channel_risks)}) — "
+            "not automatically fraud, but requires careful manual verification."
+        )
     if risk_hits:
         legitimacy_notes.append(f"Risk wording: {', '.join(risk_hits)}")
 
@@ -562,6 +701,9 @@ def evaluate_opportunity(
         verdict = VERDICT_INELIGIBLE
     elif payment_status == PAY_UNPAID_OR_COMMISSION or len(risk_hits) >= 2:
         score = min(40, max(0, raw_total))
+        verdict = VERDICT_HIGH_RISK
+    elif contact_channel_risks:
+        score = min(45, max(0, raw_total))
         verdict = VERDICT_HIGH_RISK
     else:
         score = max(0, min(100, raw_total))
