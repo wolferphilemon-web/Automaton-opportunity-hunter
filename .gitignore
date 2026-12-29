@@ -1,0 +1,24 @@
+# Python bytecode and caches
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.ruff_cache/
+
+# Generated scan reports
+output/
+
+# Local SQLite database (may contain personal experiment/earnings notes;
+# do not commit personal or financial data to a public repository)
+data/*.db
+data/*.db-wal
+data/*.db-shm
+data/*.sqlite
+data/*.sqlite3
+
+# Environment and editor files
+.venv/
+venv/
+.env
+*.env
+.DS_Store

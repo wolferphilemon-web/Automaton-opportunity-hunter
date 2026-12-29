@@ -1,0 +1,81 @@
+name: AUTOMATON v1.0 Opportunity Engine
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    # Twice daily (UTC). GitHub may delay scheduled runs and disables
+    # schedules after 60 days without repository activity.
+    - cron: "23 */12 * * *"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: automaton-v1-${{ github.event_name == 'schedule' && 'scan' || github.run_id }}
+  cancel-in-progress: false
+
+jobs:
+  test:
+    name: Run automated tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Run unit and integration tests
+        run: python3 -m unittest discover -s tests -v
+
+  scan:
+    name: Scan public sources and generate daily report
+    needs: test
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Restore opportunity history database
+        uses: actions/cache/restore@v4
+        with:
+          path: data/automaton.db
+          key: automaton-db-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            automaton-db-
+
+      - name: Run AUTOMATON scan
+        run: |
+          python3 -m automaton scan \
+            --summary-file "$GITHUB_STEP_SUMMARY"
+
+      - name: Save updated opportunity history database
+        if: always() && hashFiles('data/automaton.db') != ''
+        uses: actions/cache/save@v4
+        with:
+          path: data/automaton.db
+          key: automaton-db-${{ github.run_id }}-${{ github.run_attempt }}
+
+      - name: Upload daily report and DB snapshot
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: automaton-v1-report-${{ github.run_id }}
+          path: |
+            output/
+            data/automaton.db
+          if-no-files-found: warn
+          retention-days: 90
