@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "automaton-opportunity-hunter"
+version = "1.0.0"
+description = "Zero-budget, Kenya-aware online income opportunity discovery and experiment tracking system"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = []
+
+[project.scripts]
+automaton = "automaton.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["automaton*"]
